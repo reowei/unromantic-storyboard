@@ -153,18 +153,22 @@ body.txt #editBtn{display:none}
 <script>
 const BASE = JSON.parse(document.getElementById("sbdata").textContent);
 const KEY = "sb_edits_" + (BASE.ver || "v1");
-let E = {shots:{}, scenes:{}, added:[]};
-try{ const raw = localStorage.getItem(KEY); if(raw) E = Object.assign(E, JSON.parse(raw)); }catch(e){}
+// 每次寫入前先重讀，避免另一個分頁的修改被整包蓋掉；讀不到（瀏覽器擋儲存）時只用記憶體裡的
+function loadE(){ try{ const raw = localStorage.getItem(KEY); return Object.assign({shots:{}, scenes:{}, added:[]}, raw ? JSON.parse(raw) : {}); }catch(e){ return null; } }
+let E = loadE() || {shots:{}, scenes:{}, added:[]}, editMem = false;
+const freshE = () => { if(!editMem){ const f = loadE(); if(f) E = f; } };
 let mode = "time", editing = false;
 // 拍攝紀錄（拍完＋檔案號碼）：用固定的鍵存，分鏡表內容更新後紀錄還在
 const SKEY = "sb_shoot_v1";
-let K = {}; try{ K = JSON.parse(localStorage.getItem(SKEY) || "{}") || {}; }catch(e){}
+function loadShoot(){ try{ return JSON.parse(localStorage.getItem(SKEY) || "{}") || {}; }catch(e){ return null; } }
+let K = loadShoot() || {}, shootMem = false;
 let show = "all";   // all｜todo｜done
 function saveShoot(){
   try{ localStorage.setItem(SKEY, JSON.stringify(K)); shootState.textContent = ""; }
-  catch(e){ shootState.textContent = "這個瀏覽器不能存拍攝紀錄"; }
+  catch(e){ shootMem = true; shootState.textContent = "這個瀏覽器不能存拍攝紀錄"; }
 }
 function setShoot(n, patch){
+  if(!shootMem){ const f = loadShoot(); if(f) K = f; }
   const base = BASE.shots.find(s=>s.n===n) || {};
   const cur = Object.assign({done:!!base.done, file:base.file||""}, K[n]||{}, patch);
   if(cur.done && !cur.at) cur.at = new Date().toISOString();
@@ -195,7 +199,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;","
 const fmt = s => (Math.round(s*10)/10).toFixed(1)+" 秒";
 function save(){
   try{ localStorage.setItem(KEY, JSON.stringify(E)); saveState.textContent = "已存（" + new Date().toLocaleTimeString("zh-TW",{hour12:false}) + "）"; }
-  catch(e){ saveState.textContent = "瀏覽器不能存，請用「下載編輯後的分鏡表」保存"; }
+  catch(e){ editMem = true; saveState.textContent = "瀏覽器不能存，請用「下載編輯後的分鏡表」保存"; }
 }
 function scenes(){
   const list = BASE.scenes.map(s=>Object.assign({}, s, E.scenes[s.key]||{}));
@@ -206,13 +210,14 @@ function shots(){
   return BASE.shots.map(s=>Object.assign({}, s, E.shots[s.n]||{}, K[s.n]||{}));
 }
 function setShot(n, k, v){
+  freshE();
   const base = BASE.shots.find(s=>s.n===n);
   E.shots[n] = E.shots[n] || {};
   if(base[k] === v || (k==="note" && !v && !base.note)) delete E.shots[n][k]; else E.shots[n][k] = v;
   if(!Object.keys(E.shots[n]).length) delete E.shots[n];
   save();
 }
-function setScene(key, k, v){ E.scenes[key] = E.scenes[key] || {}; E.scenes[key][k] = v; save(); }
+function setScene(key, k, v){ freshE(); E.scenes[key] = E.scenes[key] || {}; E.scenes[key][k] = v; save(); }
 
 function card(s, sc){
   const tags = mode==="time"
@@ -306,8 +311,7 @@ out.addEventListener("change", e=>{
   if(card && el.dataset.sh){
     // 拍攝紀錄：只更新這張卡片，不重排，篩選中的卡片不會在輸入檔案號碼時跳走
     const n=+card.dataset.n;
-    if(el.dataset.sh==="done") setShoot(n,{done:el.checked});
-    else { const v=el.value.trim(); setShoot(n, v ? {file:v, done:true} : {file:""}); }
+    if(el.dataset.sh==="done") setShoot(n,{done:el.checked}); else shootFile(n, el);
     paintShoot(card,n); counts(); return;
   }
   if(card && el.dataset.k){
@@ -317,13 +321,25 @@ out.addEventListener("change", e=>{
   }
   const gh=el.closest(".ghead"); if(gh && el.dataset.sk){ setScene(gh.dataset.scene, el.dataset.sk, el.value); }
 });
-out.addEventListener("input", e=>{ const el=e.target, card=el.closest(".card"); if(card && (el.dataset.k==="text"||el.dataset.k==="note")) setShot(+card.dataset.n, el.dataset.k, el.value); });
+function shootFile(n, el){ const v=el.value.trim(); setShoot(n, v ? {file:v, done:true} : {file:""}); }
+out.addEventListener("input", e=>{
+  const el=e.target, card=el.closest(".card"); if(!card) return;
+  if(el.dataset.k==="text"||el.dataset.k==="note") setShot(+card.dataset.n, el.dataset.k, el.value);
+  // 檔案號碼邊打邊存：沒離開欄位就鎖螢幕或切 App 也不會掉
+  if(el.dataset.sh==="file"){ const n=+card.dataset.n; shootFile(n, el); paintShoot(card,n); counts(); }
+});
+// 另一個分頁改了紀錄或內容：跟著更新（正在打字時只更新數字，不重排）
+addEventListener("storage", e=>{
+  if(e.key!==SKEY && e.key!==KEY) return;
+  if(e.key===SKEY){ const f=loadShoot(); if(f) K=f; } else { const f=loadE(); if(f) E=f; }
+  const a=document.activeElement; if(a && a.closest && a.closest(".shoot,.ed,.ghead")) counts(); else render();
+});
 out.addEventListener("click", e=>{
   const d=e.target.closest("[data-act=del]"); if(d){ setShot(+d.closest(".card").dataset.n,"del",true); render(); return; }
   const r=e.target.closest("[data-restore]"); if(r){ setShot(+r.dataset.restore,"del",undefined); const n=+r.dataset.restore; if(E.shots[n]){delete E.shots[n].del; if(!Object.keys(E.shots[n]).length) delete E.shots[n]; save();} render(); }
 });
 editBtn.onclick=()=>{ editing=!editing; document.body.classList.toggle("edit",editing); editBtn.classList.toggle("on",editing); editBtn.textContent=editing?"完成編輯":"編輯"; render(); };
-addScene.onclick=()=>{ const key="new"+Date.now().toString(36); E.added.push({key,name:"新場景",tone:"",use:""}); save(); mode="scene"; render(); };
+addScene.onclick=()=>{ freshE(); const key="new"+Date.now().toString(36); E.added.push({key,name:"新場景",tone:"",use:""}); save(); mode="scene"; render(); };
 resetAll.onclick=()=>{ if(!confirm("確定要清掉這份分鏡表的所有修改？清掉後無法復原。")) return; E={shots:{},scenes:{},added:[]}; try{localStorage.removeItem(KEY)}catch(e){} render(); };
 function merged(){
   const sh = shots().filter(s=>!s.del).map(s=>{ const o=Object.assign({},s); delete o.del; return o; });
@@ -336,12 +352,15 @@ function download(name, text, type){
 const stamp = ()=>{ const d=new Date(); return d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0"); };
 dlJson.onclick=()=>download(`${stamp()}_不浪漫的人_分鏡表修改.json`, JSON.stringify({ver:BASE.ver, edits:E, shoot:K}, null, 1), "application/json");
 dlHtml.onclick=()=>{
-  const keep = out.innerHTML; out.innerHTML = "";
+  out.innerHTML = "";
   const wasEdit = document.body.classList.contains("edit"); document.body.classList.remove("edit","lb");
   const doc = document.documentElement.cloneNode(true);
   doc.querySelector("#sbdata").textContent = JSON.stringify(merged()).replace(/</g,"\\u003c");
+  const eb = doc.querySelector("#editBtn"); eb.textContent = "編輯"; eb.classList.remove("on");
+  doc.querySelector("#saveState").textContent = "修改會自動存在這台電腦的瀏覽器裡";
   const html = "<!doctype html>\n" + doc.outerHTML;
-  out.innerHTML = keep; if(wasEdit) document.body.classList.add("edit"); if(lb.checked) document.body.classList.add("lb");
+  if(wasEdit) document.body.classList.add("edit"); if(lb.checked) document.body.classList.add("lb");
+  render();   // 重新畫，欄位才會是目前存的值（直接塞回舊 HTML 會退回舊字）
   download(`${stamp()}_不浪漫的人_分鏡表_編輯版_FHD.html`, html, "text/html");
 };
 for(const [b,k] of [[fAll,"all"],[fTodo,"todo"],[fDone,"done"]]) b.onclick=()=>{ show=k; render(); try{localStorage.setItem("sb_show",k)}catch(e){} };
