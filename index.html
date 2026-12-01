@@ -7,17 +7,17 @@
 <style>
 :root{
   --bg:#f4f3f0; --panel:#ffffff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e2e0db;
-  --accent:#8a2a3a; --chip:#efece6; --thumb:#141416; --field:#faf9f7; --warn:#b4472f;
+  --accent:#8a2a3a; --chip:#efece6; --thumb:#141416; --field:#faf9f7; --warn:#b4472f; --ok:#2f7d4f;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --bg:#131315; --panel:#1c1c1f; --ink:#ececef; --mute:#9a9aa2; --line:#2c2c31;
-    --accent:#d2707f; --chip:#26262b; --thumb:#0b0b0c; --field:#232327; --warn:#e07a5f;
+    --accent:#d2707f; --chip:#26262b; --thumb:#0b0b0c; --field:#232327; --warn:#e07a5f; --ok:#7fbf94;
   }
 }
 :root[data-theme="dark"]{
   --bg:#131315; --panel:#1c1c1f; --ink:#ececef; --mute:#9a9aa2; --line:#2c2c31;
-  --accent:#d2707f; --chip:#26262b; --thumb:#0b0b0c; --field:#232327; --warn:#e07a5f;
+  --accent:#d2707f; --chip:#26262b; --thumb:#0b0b0c; --field:#232327; --warn:#e07a5f; --ok:#7fbf94;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);
@@ -89,6 +89,18 @@ body.edit .trash{display:block}
 .plain li{line-height:1.6;overflow-wrap:anywhere}
 .plain .s{color:var(--mute);font-variant-numeric:tabular-nums;font-size:12.5px}
 .plain .nt{color:var(--accent)}
+.plain .dn{color:var(--ok);font-weight:600}
+.card.done{border-color:var(--ok)}
+.card.done .ph img{opacity:.45}
+.okb{position:absolute;bottom:6px;left:6px;z-index:2;display:none;background:#2f7d4f;color:#fff;font-size:12px;font-weight:650;padding:2px 7px;border-radius:5px;max-width:68%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card.done .okb{display:block}
+.shoot{display:flex;gap:6px;align-items:center;margin-top:2px}
+.shoot label{display:inline-flex;gap:5px;align-items:center;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--field)}
+.card.done .shoot label{border-color:var(--ok);color:var(--ok)}
+.shoot input[type=text]{flex:1;min-width:0;font:inherit;font-size:12.5px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:6px;padding:4px 7px}
+.gdone{color:var(--ok);font-size:12px;font-weight:600}
+.none{color:var(--mute);padding:48px 0;text-align:center}
+#shootState{color:var(--warn)}
 body.txt .trash,body.txt .editbar{display:none!important}
 #copyTxt{display:none} body.txt #copyTxt{display:inline-block}
 body.txt #editBtn{display:none}
@@ -99,7 +111,7 @@ body.txt #editBtn{display:none}
 }
 @media print{
   header{position:static} body{background:#fff;color:#000}
-  .seg,label.opt,#editBtn,.editbar,.trash,.del{display:none!important}
+  .seg,label.opt,#editBtn,#copyTxt,.editbar,.trash,.del,.shoot{display:none!important}
   body.edit .view{display:block} body.edit .ed{display:none}
   .grid{grid-template-columns:repeat(4,1fr);gap:8px}
   .card{border-color:#ccc}
@@ -117,6 +129,12 @@ body.txt #editBtn{display:none}
     <button id="mTime" aria-pressed="true">順著時間軸</button>
     <button id="mScene" aria-pressed="false">場景分類</button>
   </div>
+  <div class="seg" role="group" aria-label="拍攝進度">
+    <button id="fAll" aria-pressed="true">全部</button>
+    <button id="fTodo" aria-pressed="false">還沒拍</button>
+    <button id="fDone" aria-pressed="false">已拍完</button>
+  </div>
+  <span class="sub" id="shootState"></span>
   <label class="opt"><input type="checkbox" id="txtOnly"> 純文字</label>
   <label class="opt"><input type="checkbox" id="lb"> 顯示 2.39 遮幅</label>
   <button class="btn" id="copyTxt">複製全部文字</button>
@@ -138,6 +156,40 @@ const KEY = "sb_edits_" + (BASE.ver || "v1");
 let E = {shots:{}, scenes:{}, added:[]};
 try{ const raw = localStorage.getItem(KEY); if(raw) E = Object.assign(E, JSON.parse(raw)); }catch(e){}
 let mode = "time", editing = false;
+// 拍攝紀錄（拍完＋檔案號碼）：用固定的鍵存，分鏡表內容更新後紀錄還在
+const SKEY = "sb_shoot_v1";
+let K = {}; try{ K = JSON.parse(localStorage.getItem(SKEY) || "{}") || {}; }catch(e){}
+let show = "all";   // all｜todo｜done
+function saveShoot(){
+  try{ localStorage.setItem(SKEY, JSON.stringify(K)); shootState.textContent = ""; }
+  catch(e){ shootState.textContent = "這個瀏覽器不能存拍攝紀錄"; }
+}
+function setShoot(n, patch){
+  const base = BASE.shots.find(s=>s.n===n) || {};
+  const cur = Object.assign({done:!!base.done, file:base.file||""}, K[n]||{}, patch);
+  if(cur.done && !cur.at) cur.at = new Date().toISOString();
+  if(!cur.done) delete cur.at;
+  if(!cur.done && !cur.file && !base.done && !base.file) delete K[n]; else K[n] = cur;
+  saveShoot();
+}
+function paintShoot(card, n){
+  const s = shots().find(x=>x.n===n); if(!s) return;
+  card.classList.toggle("done", !!s.done);
+  card.querySelector("[data-sh=done]").checked = !!s.done;
+  card.querySelector(".okb").textContent = "✓ 已拍" + (s.file ? " " + s.file : "");
+}
+function counts(){
+  const live = shots().filter(s=>!s.del), d = live.filter(s=>s.done).length;
+  fAll.textContent = `全部 ${live.length}`; fTodo.textContent = `還沒拍 ${live.length-d}`; fDone.textContent = `已拍完 ${d}`;
+  for(const [b,k] of [[fAll,"all"],[fTodo,"todo"],[fDone,"done"]]) b.setAttribute("aria-pressed", show===k);
+  document.querySelectorAll(".group").forEach(g=>{
+    const el = g.querySelector(".gdone"); if(!el) return;
+    const c = g.querySelectorAll(".card").length, dn = g.querySelectorAll(".card.done").length;
+    el.textContent = show==="all" && dn ? `已拍 ${dn}/${c}` : "";
+  });
+}
+const visible = live => live.filter(s => show==="all" || (show==="done") === !!s.done);
+const noneMsg = () => `<div class="none">${show==="done" ? "還沒有標記拍完的鏡頭" : show==="todo" ? "全部都拍完了" : "沒有鏡頭"}</div>`;
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt = s => (Math.round(s*10)/10).toFixed(1)+" 秒";
@@ -151,7 +203,7 @@ function scenes(){
   return list;
 }
 function shots(){
-  return BASE.shots.map(s=>Object.assign({}, s, E.shots[s.n]||{}));
+  return BASE.shots.map(s=>Object.assign({}, s, E.shots[s.n]||{}, K[s.n]||{}));
 }
 function setShot(n, k, v){
   const base = BASE.shots.find(s=>s.n===n);
@@ -170,9 +222,10 @@ function card(s, sc){
   const changed = E.shots[s.n] ? " changed" : "";
   const scOpts = scenes().map(x=>`<option value="${esc(x.key)}"${x.key===s.scene?" selected":""}>${esc(x.name)}｜${esc(x.tone)}</option>`).join("");
   const secOpts = BASE.sections.map(x=>`<option${x===s.sec?" selected":""}>${esc(x)}</option>`).join("");
-  return `<article class="card${changed}" data-n="${s.n}">
+  return `<article class="card${changed}${s.done?" done":""}" data-n="${s.n}">
     <div class="ph"><img loading="lazy" src="${s.img}" alt="S${String(s.n).padStart(2,"0")}">
       <span class="no">S${String(s.n).padStart(2,"0")}</span><span class="du">${fmt(s.dur)}</span>
+      <span class="okb">✓ 已拍${s.file?" "+esc(s.file):""}</span>
       <button class="del" data-act="del" title="刪除這顆">刪除</button></div>
     <div class="body">
       <div class="view"><div class="txt">${esc(s.text)}</div>${s.note?`<div class="note">${esc(s.note)}</div>`:""}</div>
@@ -186,15 +239,17 @@ function card(s, sc){
         </div>
       </div>
       <div class="tech">${esc(tech)}</div>
-      <div class="tags"><span class="tag tc">${s.tc}</span>${tags}</div></div></article>`;
+      <div class="tags"><span class="tag tc">${s.tc}</span>${tags}</div>
+      <div class="shoot"><label><input type="checkbox" data-sh="done"${s.done?" checked":""}> 拍完</label>
+        <input type="text" data-sh="file" value="${esc(s.file||"")}" placeholder="檔案號碼" aria-label="S${String(s.n).padStart(2,"0")} 檔案號碼" autocomplete="off" autocapitalize="characters" spellcheck="false"></div></div></article>`;
 }
 function head(title, tone, meta, sc){
   if(editing && sc){
     return `<div class="ghead" data-scene="${esc(sc.key)}"><input class="gname" data-sk="name" value="${esc(sc.name)}">
       <input class="gtone" data-sk="tone" value="${esc(sc.tone)}" placeholder="色調"><input class="guse" data-sk="use" value="${esc(sc.use||"")}" placeholder="用在哪幾段">
-      <span class="meta">${esc(meta)}</span></div>`;
+      <span class="meta">${esc(meta)}</span><span class="gdone"></span></div>`;
   }
-  return `<div class="ghead"><h2>${esc(title)}</h2>${tone?`<span class="tone">${esc(tone)}</span>`:""}<span class="meta">${esc(meta)}</span></div>`;
+  return `<div class="ghead"><h2>${esc(title)}</h2>${tone?`<span class="tone">${esc(tone)}</span>`:""}<span class="meta">${esc(meta)}</span><span class="gdone"></span></div>`;
 }
 function groups(live, scs){
   const res = [];
@@ -205,25 +260,28 @@ function groups(live, scs){
 function lineOf(s, scOf){
   const where = mode === "time" ? `${(scOf[s.scene]||{}).name || ""}｜` : (s.sec ? `${s.sec}｜` : "");
   const tech = [s.size, s.move].filter(x => x && x !== "主體不在畫面" && x !== "固定鏡位").join("・");
-  return {main:`${s.text}${tech ? "，" + tech : ""} (${Math.round(s.dur*10)/10}秒)`, side:`${where}S${String(s.n).padStart(2,"0")}`, note:s.note||""};
+  return {main:`${s.text}${tech ? "，" + tech : ""} (${Math.round(s.dur*10)/10}秒)`, side:`${where}S${String(s.n).padStart(2,"0")}`, note:s.note||"",
+    done: s.done ? "✓已拍" + (s.file ? " " + s.file : "") : ""};
 }
 function plainText(){
   const live = shots().filter(s => !s.del), scs = scenes(), scOf = Object.fromEntries(scs.map(s => [s.key, s]));
-  return groups(live, scs).map(g => (mode === "time" ? g.title : `${g.title} ${g.tone}${g.use ? "（" + g.use + "）" : ""}`) + "\n" +
-    g.list.map(s => { const l = lineOf(s, scOf); return `- ${l.main}｜${l.side}${l.note ? "　備註：" + l.note : ""}`; }).join("\n")).join("\n\n");
+  return groups(visible(live), scs).map(g => (mode === "time" ? g.title : `${g.title} ${g.tone}${g.use ? "（" + g.use + "）" : ""}`) + "\n" +
+    g.list.map(s => { const l = lineOf(s, scOf); return `- ${l.main}｜${l.side}${l.done ? "　" + l.done : ""}${l.note ? "　備註：" + l.note : ""}`; }).join("\n")).join("\n\n");
 }
 function render(){
   if (txtOnly.checked) {
     const all = shots(), live = all.filter(s=>!s.del), scs = scenes(), scOf = Object.fromEntries(scs.map(s=>[s.key,s]));
-    out.innerHTML = `<div class="plain">` + groups(live, scs).map(g => { const t = g.list.reduce((a,s)=>a+s.dur,0);
+    const gs = groups(visible(live), scs);
+    out.innerHTML = gs.length ? `<div class="plain">` + gs.map(g => { const t = g.list.reduce((a,s)=>a+s.dur,0);
       return `<h2>${esc(g.title)}${g.tone?`<span class="tone">${esc(g.tone)}</span>`:""}<span class="meta">${g.list.length} 顆・${fmt(t)}${g.use?"・"+esc(g.use):""}</span></h2><ul>` +
-        g.list.map(s => { const l = lineOf(s, scOf); return `<li>${esc(l.main)}<span class="s">｜${esc(l.side)}</span>${l.note?`<span class="nt">　備註：${esc(l.note)}</span>`:""}</li>`; }).join("") + `</ul>`; }).join("") + `</div>`;
+        g.list.map(s => { const l = lineOf(s, scOf); return `<li>${esc(l.main)}<span class="s">｜${esc(l.side)}</span>${l.done?`<span class="dn">　${esc(l.done)}</span>`:""}${l.note?`<span class="nt">　備註：${esc(l.note)}</span>`:""}</li>`; }).join("") + `</ul>`; }).join("") + `</div>` : noneMsg();
     mTime.setAttribute("aria-pressed",mode==="time"); mScene.setAttribute("aria-pressed",mode==="scene");
     const total = live.reduce((a,s)=>a+s.dur,0);
     sum.textContent = `${live.length} 顆鏡頭・總長 ${Math.floor(total/60)} 分 ${Math.round(total%60)} 秒・24 fps`;
+    counts();
     return;
   }
-  const all = shots(), live = all.filter(s=>!s.del), scs = scenes();
+  const all = shots(), full = all.filter(s=>!s.del), live = visible(full), scs = scenes();
   const scOf = Object.fromEntries(scs.map(s=>[s.key,s]));
   let h="";
   if(mode==="time"){
@@ -237,13 +295,21 @@ function render(){
   }
   const gone = all.filter(s=>s.del);
   h += `<section class="trash"><h3>已刪除（${gone.length}）</h3>${gone.map(s=>`<span class="chip">S${String(s.n).padStart(2,"0")} ${esc(s.text)}<button data-restore="${s.n}">還原</button></span>`).join("")||"<span class='sub'>沒有</span>"}</section>`;
-  out.innerHTML=h;
+  out.innerHTML = (live.length || editing ? "" : noneMsg()) + h;
   mTime.setAttribute("aria-pressed",mode==="time"); mScene.setAttribute("aria-pressed",mode==="scene");
-  const total=live.reduce((a,s)=>a+s.dur,0);
-  sum.textContent=`${live.length} 顆鏡頭・總長 ${Math.floor(total/60)} 分 ${Math.round(total%60)} 秒・24 fps・時間碼＝分:秒:格`;
+  const total=full.reduce((a,s)=>a+s.dur,0);
+  sum.textContent=`${full.length} 顆鏡頭・總長 ${Math.floor(total/60)} 分 ${Math.round(total%60)} 秒・24 fps・時間碼＝分:秒:格`;
+  counts();
 }
 out.addEventListener("change", e=>{
   const el=e.target, card=el.closest(".card");
+  if(card && el.dataset.sh){
+    // 拍攝紀錄：只更新這張卡片，不重排，篩選中的卡片不會在輸入檔案號碼時跳走
+    const n=+card.dataset.n;
+    if(el.dataset.sh==="done") setShoot(n,{done:el.checked});
+    else { const v=el.value.trim(); setShoot(n, v ? {file:v, done:true} : {file:""}); }
+    paintShoot(card,n); counts(); return;
+  }
   if(card && el.dataset.k){
     const n=+card.dataset.n, k=el.dataset.k; let v=el.value;
     if(k==="dur") v=Math.max(0, parseFloat(v)||0);
@@ -268,7 +334,7 @@ function download(name, text, type){
   setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();}, 1000);
 }
 const stamp = ()=>{ const d=new Date(); return d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0"); };
-dlJson.onclick=()=>download(`${stamp()}_不浪漫的人_分鏡表修改.json`, JSON.stringify({ver:BASE.ver, edits:E}, null, 1), "application/json");
+dlJson.onclick=()=>download(`${stamp()}_不浪漫的人_分鏡表修改.json`, JSON.stringify({ver:BASE.ver, edits:E, shoot:K}, null, 1), "application/json");
 dlHtml.onclick=()=>{
   const keep = out.innerHTML; out.innerHTML = "";
   const wasEdit = document.body.classList.contains("edit"); document.body.classList.remove("edit","lb");
@@ -278,6 +344,8 @@ dlHtml.onclick=()=>{
   out.innerHTML = keep; if(wasEdit) document.body.classList.add("edit"); if(lb.checked) document.body.classList.add("lb");
   download(`${stamp()}_不浪漫的人_分鏡表_編輯版_FHD.html`, html, "text/html");
 };
+for(const [b,k] of [[fAll,"all"],[fTodo,"todo"],[fDone,"done"]]) b.onclick=()=>{ show=k; render(); try{localStorage.setItem("sb_show",k)}catch(e){} };
+try{ const sv=localStorage.getItem("sb_show"); if(sv==="todo"||sv==="done") show=sv; }catch(e){}
 txtOnly.onchange=()=>{ if(txtOnly.checked && editing) editBtn.onclick(); document.body.classList.toggle("txt",txtOnly.checked); render(); try{localStorage.setItem("sb_txt",txtOnly.checked?"1":"0")}catch(e){} };
 copyTxt.onclick=()=>{ const t=plainText(); const fb=()=>{const r=document.createRange(); r.selectNodeContents(out); const s=getSelection(); s.removeAllRanges(); s.addRange(r); saveState.textContent="已選取全部文字，按 ⌘C 複製";};
   try{ navigator.clipboard.writeText(t).then(()=>{copyTxt.textContent="已複製"; setTimeout(()=>copyTxt.textContent="複製全部文字",1500);}, fb); }catch(e){ fb(); } };
